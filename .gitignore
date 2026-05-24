@@ -1,0 +1,42 @@
+# Build output directories
+Debug/
+Release/
+build/
+out/
+dist/
+Exe/
+Obj/
+List/
+
+# Compiler and linker outputs
+*.o
+*.obj
+*.d
+*.dep
+*.elf
+*.out
+*.hex
+*.bin
+*.map
+*.lst
+*.su
+
+# Code Composer Studio / Eclipse local state
+.metadata/
+.recommenders/
+.cache/
+.xdchelp/
+.launches/
+
+# IAR generated workspace/debug state
+*.dni
+*.wsdt
+settings/
+
+# Editor and OS noise
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.bak
+~$*
