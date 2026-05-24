@@ -33,6 +33,13 @@ List/
 *.wsdt
 settings/
 
+# FreeRTOS source: keep only ports used by this MSP430 CCS project
+/source/portable/*
+!/source/portable/CCS/
+!/source/portable/MemMang/
+/source/portable/CCS/*
+!/source/portable/CCS/MSP430X/
+
 # Editor and OS noise
 .DS_Store
 Thumbs.db
