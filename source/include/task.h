@@ -3054,7 +3054,9 @@ TaskHandle_t pvTaskIncrementMutexHeldCount( void ) PRIVILEGED_FUNCTION;
  */
 void vTaskInternalSetTimeOutState( TimeOut_t * const pxTimeOut ) PRIVILEGED_FUNCTION;
 
-TickType_t uxTaskExecTimeInc(TaskHandle_t xTask);
+BaseType_t xTaskExecTimeInc(TaskHandle_t xTask);
+
+TickType_t xTaskSleepAndReset(TaskHandle_t xTask);
 
 void vTaskSetEDFParams(
     TaskHandle_t xTask,

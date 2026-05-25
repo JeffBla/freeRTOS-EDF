@@ -167,7 +167,7 @@ static int tiny_print( char **out, const char *format, va_list args, unsigned in
 				width += *format - '0';
 			}
 			if( *format == 's' ) {
-				register char *s = (char *)va_arg( args, int );
+				register char *s = (char *)va_arg( args, char * );
 				pc += prints (out, s?s:"(null)", width, pad, buflimit);
 				continue;
 			}
@@ -184,7 +184,7 @@ static int tiny_print( char **out, const char *format, va_list args, unsigned in
 				continue;
 			}
 			if( *format == 'u' ) {
-				pc += printi (out, va_arg( args, int ), 10, 0, width, pad, 'a', buflimit);
+				pc += printi (out, va_arg( args, unsigned int ), 10, 0, width, pad, 'a', buflimit);
 				continue;
 			}
 			if( *format == 'c' ) {

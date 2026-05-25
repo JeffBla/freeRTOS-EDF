@@ -3100,18 +3100,29 @@ void vTaskSwitchContext( void )
          * optimised asm code. */
         TCB_t* xHighPriorityTCB = taskSELECT_EARLIEST_DEADLINE_TASK();
 
-        if(xHighPriorityTCB != pxCurrentTCB){
-            log_buf[log_write_idx].timestamp = xTaskGetTickCount();
-            log_buf[log_write_idx].from = pxCurrentTCB->uxPriority;
-            log_buf[log_write_idx].to = xHighPriorityTCB->uxPriority;
-            if(xInTickISR){
-                strcpy(log_buf[log_write_idx].info, "Preempt");
-            }else{
-                strcpy(log_buf[log_write_idx].info, "Complete");
-            }
-            log_write_idx = (log_write_idx + 1) % LOG_SIZE;
-        }else if(xHighPriorityTCB == NULL){
+        if(xHighPriorityTCB == NULL){
             taskSELECT_HIGHEST_PRIORITY_TASK(); /*lint !e9079 void * is used as this macro is used with timers and co-routines too.  Alignment is known to be fine as the type of the pointer stored and retrieved is the same. */
+            if(log_has_pending_complete != pdFALSE){
+                log_buf[log_write_idx].to = pxCurrentTCB->uxPriority;
+                log_write_idx = (log_write_idx + 1) % LOG_SIZE;
+                log_has_pending_complete = pdFALSE;
+            }
+        }else if(xHighPriorityTCB != pxCurrentTCB){
+            if(log_has_pending_complete != pdFALSE){
+                log_buf[log_write_idx].to = xHighPriorityTCB->uxPriority;
+                log_write_idx = (log_write_idx + 1) % LOG_SIZE;
+                log_has_pending_complete = pdFALSE;
+            }else{
+                log_buf[log_write_idx].from = pxCurrentTCB->uxPriority;
+                log_buf[log_write_idx].to = xHighPriorityTCB->uxPriority;
+                if(xInTickISR){
+                    log_buf[log_write_idx].timestamp = xTaskGetTickCountFromISR();
+                    strcpy(log_buf[log_write_idx].info, "Preempt");
+                    log_write_idx = (log_write_idx + 1) % LOG_SIZE;
+                }
+            }
+
+            pxCurrentTCB = xHighPriorityTCB;
         }
 
         traceTASK_SWITCHED_IN();
@@ -5434,7 +5445,7 @@ static void prvAddCurrentTaskToDelayedList( TickType_t xTicksToWait,
     #endif /* INCLUDE_vTaskSuspend */
 }
 
-TickType_t uxTaskExecTimeInc(TaskHandle_t xTask){
+BaseType_t xTaskExecTimeInc(TaskHandle_t xTask){
     TCB_t *pxTCB;
 
     if (xTask == NULL)
@@ -5447,9 +5458,38 @@ TickType_t uxTaskExecTimeInc(TaskHandle_t xTask){
     }
 
     pxTCB->xExecTime++;
+    BaseType_t isFinished = pdFALSE;
     taskENTER_CRITICAL();
+    {
+        if(pxTCB->xExecTime >= pxTCB->xComputeTime){
+            isFinished = pdTRUE;
+        }
+    }
+    taskEXIT_CRITICAL();
+    return isFinished;
+}
+
+TickType_t xTaskSleepAndReset(TaskHandle_t xTask){
+    TCB_t *pxTCB;
+
+    if (xTask == NULL)
+    {
+        pxTCB = pxCurrentTCB;
+    }
+    else
+    {
+        pxTCB = (TCB_t *)xTask;
+    }
+
     TickType_t xSleepTime = 0;
-    if(pxTCB->xExecTime >= pxTCB->xComputeTime){
+    taskENTER_CRITICAL();
+    {
+        if(log_has_pending_complete == pdFALSE){
+            log_buf[log_write_idx].timestamp = xTaskGetTickCount();
+            log_buf[log_write_idx].from = pxTCB->uxPriority;
+            strcpy(log_buf[log_write_idx].info, "Complete");
+            log_has_pending_complete = pdTRUE;
+        }
         xSleepTime = xTaskGetTickCount();
         if(xSleepTime < pxTCB->xAbsDeadline){
             xSleepTime = pxTCB->xAbsDeadline - xSleepTime;
