@@ -100,21 +100,55 @@ uint8_t ucHeap[ configTOTAL_HEAP_SIZE ] = { 0 };
 
 /*-----------------------------------------------------------*/
 
-#define mainTASK_COUNT                      3
-#define mainLOG_PERIOD                      20
-#define mainLOG_COMP_TIME                   4
+#define mainTASK_COUNT                      2
+#define mainLOG_PERIOD                      100
+#define mainLOG_COMP_TIME                   100
 #define mainLOG_TASK_DELAY                  1
+#define mainSTOP_TICK                       100
 
-static const BaseType_t periods[mainTASK_COUNT] = {4, 5, 10};
-static const BaseType_t compTimes[mainTASK_COUNT] = {1, 2, 2};
+static const BaseType_t periods[mainTASK_COUNT] = {3, 5};
+static const BaseType_t compTimes[mainTASK_COUNT] = {1, 3};
+static volatile UBaseType_t xStoppedPeriodicTasks = 0;
 
 void PeriodicTask(void *pvParameters){
     UBaseType_t isFinished;
+    BaseType_t xStopRecorded = pdFALSE;
     TickType_t xSleepTime;
+    ( void ) pvParameters;
     while(1){
+        if(xTaskGetTickCount() >= mainSTOP_TICK){
+            if(xStopRecorded == pdFALSE){
+                taskENTER_CRITICAL();
+                {
+                    xStoppedPeriodicTasks++;
+                    if(xStoppedPeriodicTasks >= mainTASK_COUNT){
+                        stop_all_tasks = 1;
+                    }
+                }
+                taskEXIT_CRITICAL();
+                xStopRecorded = pdTRUE;
+            }
+            vTaskSuspend(NULL);
+        }
+
         isFinished = pdFALSE;
         while (!isFinished)
         {
+            if(xTaskGetTickCount() >= mainSTOP_TICK){
+                if(xStopRecorded == pdFALSE){
+                    taskENTER_CRITICAL();
+                    {
+                        xStoppedPeriodicTasks++;
+                        if(xStoppedPeriodicTasks >= mainTASK_COUNT){
+                            stop_all_tasks = 1;
+                        }
+                    }
+                    taskEXIT_CRITICAL();
+                    xStopRecorded = pdTRUE;
+                }
+                vTaskSuspend(NULL);
+            }
+
             TickType_t start = xTaskGetTickCount();
 
             while ((xTaskGetTickCount() - start) < 1)
@@ -132,17 +166,14 @@ void PeriodicTask(void *pvParameters){
 void LogTask(void *pvParameters){
     BaseType_t hasLog = pdFALSE;
     BaseType_t shouldStop = pdFALSE;
-    TickType_t xSleepTime = 0;
-    UBaseType_t isFinished;
     TickType_t timestamp = 0;
-    char *info;
-    BaseType_t from;
-    BaseType_t to;
+    uint8_t info = 0;
+    uint8_t from = 0;
+    uint8_t to = 0;
 
     ( void ) pvParameters;
 
     while(1){
-        isFinished = pdFALSE;
         taskENTER_CRITICAL();
         {
             if(log_read_idx != log_write_idx){
@@ -161,16 +192,23 @@ void LogTask(void *pvParameters){
         taskEXIT_CRITICAL();
 
         if(hasLog == pdTRUE){
+            const char *pcInfo;
+
+            if(info == LOG_EVENT_COMPLETE){
+                pcInfo = "Complete";
+            }
+            else if(info == LOG_EVENT_PREEMPT){
+                pcInfo = "Preempt";
+            }
+            else{
+                pcInfo = "Unknown";
+            }
+
             printf("%u, %s, %d, %d\n",
                    (unsigned int) timestamp,
-                   info,
+                   pcInfo,
                    (int) from,
                    (int) to);
-            isFinished = xTaskExecTimeInc(NULL);
-            if(isFinished){
-                xSleepTime = xTaskSleepAndReset(NULL);
-                vTaskDelay(xSleepTime);
-            }
         }
         else if(shouldStop != pdFALSE){
             vTaskSuspend(NULL);

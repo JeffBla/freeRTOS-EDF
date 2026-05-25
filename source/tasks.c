@@ -268,6 +268,7 @@ typedef struct tskTaskControlBlock       /* The old naming convention is used to
     TickType_t xComputeTime;
     TickType_t xExecTime;
     BaseType_t isEDFTCB;
+    BaseType_t xCompleted;
 
     ListItem_t xStateListItem;                  /*< The list that the state list item of a task is reference from denotes the state of that task (Ready, Blocked, Suspended ). */
     ListItem_t xEventListItem;                  /*< Used to reference a task from an event list. */
@@ -810,7 +811,6 @@ static void prvAddNewTaskToReadyList( TCB_t * pxNewTCB ) PRIVILEGED_FUNCTION;
             #endif /* tskSTATIC_AND_DYNAMIC_ALLOCATION_POSSIBLE */
 
             prvInitialiseNewTask( pxTaskCode, pcName, ( uint32_t ) usStackDepth, pvParameters, uxPriority, pxCreatedTask, pxNewTCB, NULL );
-            pxNewTCB->isEDFTCB = pdFALSE;
             prvAddNewTaskToReadyList( pxNewTCB );
             xReturn = pdPASS;
         }
@@ -936,6 +936,9 @@ static void prvInitialiseNewTask( TaskFunction_t pxTaskCode,
     }
 
     pxNewTCB->uxPriority = uxPriority;
+    pxNewTCB->isEDFTCB = pdFALSE;
+    pxNewTCB->xCompleted = pdFALSE;
+
     #if ( configUSE_MUTEXES == 1 )
         {
             pxNewTCB->uxBasePriority = uxPriority;
@@ -3024,6 +3027,11 @@ static TCB_t* taskSELECT_EARLIEST_DEADLINE_TASK( void ){
     TickType_t xTargetDeadline = portMAX_DELAY;
     UBaseType_t uxPriority;
 
+    if(pxCurrentTCB->isEDFTCB && pxCurrentTCB->xCompleted == pdFALSE){
+        pxTargetTCB = pxCurrentTCB;
+        xTargetDeadline = pxCurrentTCB->xAbsDeadline;
+    }
+
     for(uxPriority = 0; uxPriority < configMAX_PRIORITIES; uxPriority++){
         List_t *pxReadyList = &pxReadyTasksLists[uxPriority];
         if(listLIST_IS_EMPTY(pxReadyList) == pdFALSE){
@@ -3033,7 +3041,7 @@ static TCB_t* taskSELECT_EARLIEST_DEADLINE_TASK( void ){
                 pxIter = listGET_NEXT(pxIter)){
                 TCB_t *pxTCB;
                 pxTCB = (TCB_t *)listGET_LIST_ITEM_OWNER(pxIter);
-                if(pxTCB->isEDFTCB){
+                if(pxTCB->isEDFTCB && pxTCB->xCompleted == pdFALSE){
                     if(pxTargetTCB == NULL || pxTCB->xAbsDeadline < xTargetDeadline){
                         pxTargetTCB = pxTCB;
                         xTargetDeadline = pxTCB->xAbsDeadline;
@@ -3100,26 +3108,29 @@ void vTaskSwitchContext( void )
          * optimised asm code. */
         TCB_t* xHighPriorityTCB = taskSELECT_EARLIEST_DEADLINE_TASK();
 
+        TCB_t *pxPreviousTCB = pxCurrentTCB;
+
         if(xHighPriorityTCB == NULL){
             taskSELECT_HIGHEST_PRIORITY_TASK(); /*lint !e9079 void * is used as this macro is used with timers and co-routines too.  Alignment is known to be fine as the type of the pointer stored and retrieved is the same. */
-            if(log_has_pending_complete != pdFALSE){
-                log_buf[log_write_idx].to = pxCurrentTCB->uxPriority;
-                log_write_idx = (log_write_idx + 1) % LOG_SIZE;
-                log_has_pending_complete = pdFALSE;
+            if(pxPreviousTCB->xCompleted != pdFALSE){
+                vLogWrite( xTaskGetTickCount(),
+                           LOG_EVENT_COMPLETE,
+                           pxPreviousTCB->uxPriority,
+                           pxCurrentTCB->uxPriority );
+                pxPreviousTCB->xCompleted = pdFALSE;
             }
         }else if(xHighPriorityTCB != pxCurrentTCB){
-            if(log_has_pending_complete != pdFALSE){
-                log_buf[log_write_idx].to = xHighPriorityTCB->uxPriority;
-                log_write_idx = (log_write_idx + 1) % LOG_SIZE;
-                log_has_pending_complete = pdFALSE;
-            }else{
-                log_buf[log_write_idx].from = pxCurrentTCB->uxPriority;
-                log_buf[log_write_idx].to = xHighPriorityTCB->uxPriority;
-                if(xInTickISR){
-                    log_buf[log_write_idx].timestamp = xTaskGetTickCountFromISR();
-                    strcpy(log_buf[log_write_idx].info, "Preempt");
-                    log_write_idx = (log_write_idx + 1) % LOG_SIZE;
-                }
+            if(pxCurrentTCB->xCompleted != pdFALSE){
+                vLogWrite( xTaskGetTickCount(),
+                           LOG_EVENT_COMPLETE,
+                           pxCurrentTCB->uxPriority,
+                           xHighPriorityTCB->uxPriority );
+                pxCurrentTCB->xCompleted = pdFALSE;
+            }else if(xInTickISR){
+                vLogWrite( xTaskGetTickCountFromISR(),
+                           LOG_EVENT_PREEMPT,
+                           pxCurrentTCB->uxPriority,
+                           xHighPriorityTCB->uxPriority );
             }
 
             pxCurrentTCB = xHighPriorityTCB;
@@ -5484,18 +5495,13 @@ TickType_t xTaskSleepAndReset(TaskHandle_t xTask){
     TickType_t xSleepTime = 0;
     taskENTER_CRITICAL();
     {
-        if(log_has_pending_complete == pdFALSE){
-            log_buf[log_write_idx].timestamp = xTaskGetTickCount();
-            log_buf[log_write_idx].from = pxTCB->uxPriority;
-            strcpy(log_buf[log_write_idx].info, "Complete");
-            log_has_pending_complete = pdTRUE;
-        }
         xSleepTime = xTaskGetTickCount();
         if(xSleepTime < pxTCB->xAbsDeadline){
             xSleepTime = pxTCB->xAbsDeadline - xSleepTime;
         }
         pxTCB->xExecTime = 0;
         pxTCB->xAbsDeadline += pxTCB->xPeriod;
+        pxTCB->xCompleted = pdTRUE;
     }
     taskEXIT_CRITICAL();
     return xSleepTime;
@@ -5525,6 +5531,7 @@ void vTaskSetEDFParams(
         pxTCB->xReleaseTime = xReleaseTime;
         pxTCB->xAbsDeadline = xReleaseTime + xPeriod;
         pxTCB->xExecTime = 0;
+        pxTCB->xCompleted = pdFALSE;
         pxTCB->isEDFTCB = pdTRUE;;
     }
     taskEXIT_CRITICAL();
